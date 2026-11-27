@@ -1,0 +1,62 @@
+# Eugéa Importer
+
+Module **Foundry VTT** (v11 à v14) qui importe en un clic les cartes créées avec **[Eugéa](https://alexisrodenas.github.io/eugea-map-maker/)**, l'éditeur de cartes de JDR ([code source](https://github.com/AlexisRodenas/eugea-map-maker)).
+
+Tout est posé à l'import, rien à régler à la main :
+
+- l'image de fond de chaque niveau, la grille et l'échelle ;
+- les **murs**, les **portes** (normales, verrouillées, secrètes), les **fenêtres** et les herses ;
+- les **lumières** (torches, braseros, cristaux…) avec leur couleur et leur animation ;
+- les **objets séparés** en tuiles (coffres, tonneaux, caisses, vos propres images…), déplaçables ou masquables ;
+- les **toits** en tuiles au-dessus des jetons : ils s'effacent quand un jeton entre dans le bâtiment ou passe sous un arbre ;
+- les numéros et notes **MJ** en dessins cachés, les pièges en tuiles cachées ;
+- les **étages** : sur Foundry **V14**, une seule scène avec des niveaux natifs, et les escaliers reliés par des zones « Changer de niveau ». Sur V11 à V13, une scène par étage, regroupées dans un dossier et accessibles depuis la barre de navigation.
+
+## Installation
+
+Dans Foundry : *Modules complémentaires → Installer un module*, collez ce lien de manifeste puis cliquez sur *Installer* :
+
+```
+https://github.com/AlexisRodenas/eugea-importer/releases/latest/download/module.json
+```
+
+Activez ensuite **Eugéa Importer** dans votre monde.
+
+## Utilisation
+
+1. Dans Eugéa : *Exporter → Foundry VTT*. Vous obtenez un fichier `.foundry.json` qui contient tout (images comprises).
+2. Dans Foundry, onglet **Scènes** : bouton **Importer une carte Eugéa**, puis choisissez le fichier.
+
+Les images sont envoyées dans `Data/eugea/`, la scène est créée avec sa miniature et s'ouvre directement. Le module fonctionne aussi sur The Forge.
+
+Depuis une macro : `game.modules.get('eugea-importer').api.pick()`.
+
+## Réglages
+
+**Étages** : *Automatique* (niveaux natifs sur V14 et plus, sinon une scène par étage), *Niveaux natifs* ou *Une scène par étage*.
+
+## Compatibilité
+
+| Foundry | Étages | Toits |
+| --- | --- | --- |
+| v11 | une scène par étage | tuiles *overhead* de type toit |
+| v12, v13 | une scène par étage | tuiles au premier plan qui s'effacent, lumière et météo restreintes |
+| v14 | niveaux natifs, escaliers reliés | tuiles qui s'effacent, dans le niveau de leur étage |
+
+Si une version de Foundry refuse un réglage, le module bascule sur une version plus simple et vous prévient (par exemple une scène par étage si les niveaux natifs échouent).
+
+## Signaler un problème
+
+Ouvrez une [issue](https://github.com/AlexisRodenas/eugea-importer/issues) en précisant votre version de Foundry et, si possible, le fichier `.foundry.json` qui pose problème.
+
+---
+
+### English
+
+Foundry VTT module (v11–v14) that imports maps made with **[Eugéa](https://alexisrodenas.github.io/eugea-map-maker/)** in one click, fully set up: background image per level, walls, doors (locked, secret), windows, lights, separate objects and roofs as tiles (roofs fade when a token walks under them), hidden GM notes, and floors (native Scene Levels with linked stairs on V14, one scene per floor on V11–V13).
+
+Install with the manifest URL above, enable the module, then use *Scenes → Import an Eugéa map* and pick the `.foundry.json` file exported from Eugéa.
+
+## Licence
+
+[MIT](LICENSE)

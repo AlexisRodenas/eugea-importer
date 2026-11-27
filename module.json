@@ -1,0 +1,23 @@
+{
+  "id": "eugea-importer",
+  "title": "Eugéa Importer",
+  "description": "Imports maps made with the Eugéa map editor in one click, fully set up: level images, walls, doors (locked, secret), windows, lights, separate objects and roofs as tiles, hidden GM notes. Multi-floor maps become native Scene Levels on Foundry V14, or one scene per floor on V11–V13.",
+  "version": "1.1.0",
+  "authors": [{ "name": "Alexis Rodenas", "url": "https://github.com/AlexisRodenas" }],
+  "url": "https://github.com/AlexisRodenas/eugea-importer",
+  "manifest": "https://github.com/AlexisRodenas/eugea-importer/releases/latest/download/module.json",
+  "download": "https://github.com/AlexisRodenas/eugea-importer/releases/download/v1.1.0/module.zip",
+  "license": "LICENSE",
+  "readme": "README.md",
+  "bugs": "https://github.com/AlexisRodenas/eugea-importer/issues",
+  "compatibility": {
+    "minimum": "11",
+    "verified": "14"
+  },
+  "esmodules": ["scripts/importer.js"],
+  "styles": ["styles/importer.css"],
+  "languages": [
+    { "lang": "fr", "name": "Français", "path": "lang/fr.json" },
+    { "lang": "en", "name": "English", "path": "lang/en.json" }
+  ]
+}

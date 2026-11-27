@@ -1,0 +1,40 @@
+# Crée une release à chaque tag vX.Y.Z : module.json (manifeste) + module.zip.
+# Les liens du manifeste sont remplis à partir du nom du dépôt et du tag.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Manifeste et archive
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          REPO="https://github.com/${GITHUB_REPOSITORY}"
+          node -e '
+            const fs = require("fs");
+            const [version, repo, tag] = process.argv.slice(1);
+            const m = JSON.parse(fs.readFileSync("module.json", "utf8"));
+            m.version = version;
+            m.url = repo;
+            m.manifest = `${repo}/releases/latest/download/module.json`;
+            m.download = `${repo}/releases/download/${tag}/module.zip`;
+            m.bugs = `${repo}/issues`;
+            fs.writeFileSync("module.json", JSON.stringify(m, null, 2) + "\n");
+          ' "$VERSION" "$REPO" "$GITHUB_REF_NAME"
+          zip -r module.zip module.json scripts styles lang README.md LICENSE
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            module.json
+            module.zip
+          generate_release_notes: true
