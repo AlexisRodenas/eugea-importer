@@ -1,6 +1,7 @@
 // Eugéa Importer — importe les fichiers « .foundry.json » exportés par l'éditeur Eugéa.
 // Compatible Foundry VTT v11 à v14. Tout est posé à l'import : fond de chaque niveau, murs,
-// portes, fenêtres, lumières, objets séparés et toits en tuiles, notes MJ, étages.
+// portes, fenêtres, remparts, lumières, objets séparés et toits en tuiles, notes MJ, étages,
+// escaliers et passages (zones de téléportation, v12+).
 // Les cartes à plusieurs étages deviennent des niveaux natifs (V14+) ou une scène par étage.
 
 const MODULE_ID = 'eugea-importer';
@@ -181,8 +182,9 @@ async function createSingle(pack, base, paths, gen) {
   const scene = await SceneCls.create({ ...base, name: pack.name, background: { src: paths[level.image] }, ...p });
   const h = roofHeight(pack);
   const n = await addRoofs(scene, roofs.map((data) => ({ data, elevation: h })), gen);
+  const links = await addLinks(pack, () => scene, gen, null);
   await thumbnail(scene);
-  return { scene, roofs: n };
+  return { scene, roofs: n, links };
 }
 
 /** V11–V13 (ou au choix) : une scène par étage, dans un dossier, avec la barre de navigation. */
@@ -193,6 +195,7 @@ async function createPerLevel(pack, base, paths, gen) {
   const h = roofHeight(pack);
   let main = null;
   let total = 0;
+  const scenes = new Map();
   for (let k = 0; k < levels.length; k++) {
     const level = levels[k];
     const { roofs, ...p } = placeables(level, paths);
@@ -208,10 +211,13 @@ async function createPerLevel(pack, base, paths, gen) {
       flags: { ...(base.flags ?? {}), eugea: { ...(base.flags?.eugea ?? {}), level: level.z } },
     });
     total += await addRoofs(scene, roofs.map((data) => ({ data, elevation: h })), gen);
-    await thumbnail(scene);
+    scenes.set(level.id, scene);
     if (level.z === 0 || !main) main = scene;
   }
-  return { scene: main, roofs: total };
+  // escaliers et passages : zones de téléportation d'une scène (étage) à l'autre
+  const links = await addLinks(pack, (id) => scenes.get(id), gen, null);
+  for (const scene of scenes.values()) await thumbnail(scene);
+  return { scene: main, roofs: total, links };
 }
 
 /** Foundry V14+ : une seule scène avec des niveaux natifs. */
@@ -249,41 +255,162 @@ async function createNative(pack, base, paths, gen) {
   });
   const scene = await SceneCls.create(data);
   const n = await addRoofs(scene, roofs, gen);
-  await linkStairs(scene, levels, ids);
+  const byId = new Map(levels.map((l, k) => [l.id, { id: ids[k], bottom: l.bottom, top: l.top }]));
+  const links = await addLinks(pack, () => scene, gen, byId);
   await thumbnail(scene);
-  return { scene, roofs: n };
+  return { scene, roofs: n, links };
 }
 
-/** Zones « Changer de niveau » sur les escaliers (reliés au niveau du dessus, sinon du dessous). */
-async function linkStairs(scene, levels, ids) {
-  const regions = [];
+// ---------- Escaliers et passages ----------
+
+const LINK_COLOR = '#b07cff';
+
+/** Ancien format (v3) : escaliers reliés au niveau du dessus, sinon du dessous. */
+function legacyLinks(pack) {
+  const levels = [...pack.levels].sort((a, b) => a.z - b.z);
+  const out = [];
   const seen = [];
   levels.forEach((l, k) => {
     const other = k + 1 < levels.length ? k + 1 : k - 1;
     if (other < 0) return;
     for (const s of l.stairs ?? []) {
       const pair = [Math.min(k, other), Math.max(k, other)];
-      const dup = seen.some((o) => o.pair[0] === pair[0] && o.pair[1] === pair[1] && Math.abs(o.x - s.x) < s.width && Math.abs(o.y - s.y) < s.height);
-      if (dup) continue;
+      if (seen.some((o) => o.pair[0] === pair[0] && o.pair[1] === pair[1] && Math.abs(o.x - s.x) < s.width && Math.abs(o.y - s.y) < s.height)) continue;
       seen.push({ pair, x: s.x, y: s.y });
-      const lo = levels[pair[0]],
-        hi = levels[pair[1]];
-      regions.push({
-        name: t('StairsRegion'),
-        shapes: [{ type: 'rectangle', x: s.x, y: s.y, width: s.width, height: s.height, rotation: 0, hole: false }],
-        levels: [ids[pair[0]], ids[pair[1]]],
-        elevation: { bottom: lo.bottom, top: hi.top },
-        behaviors: [{ name: t('ChangeLevel'), type: 'changeLevel', system: {} }],
-      });
+      out.push({ id: `stairs-${k}-${out.length}`, name: t('StairsRegion'), kind: 'stairs', oneWay: false, a: { level: l.id, ...s }, b: { level: levels[other].id, ...s } });
     }
   });
-  if (!regions.length) return;
-  try {
-    await scene.createEmbeddedDocuments('Region', regions);
-  } catch (e) {
-    console.warn(`${MODULE_ID} | escaliers`, e);
-    ui.notifications.warn(t('StairsFailed'));
+  return out;
+}
+
+function rect(zone) {
+  return { type: 'rectangle', x: zone.x, y: zone.y, width: zone.width, height: zone.height, rotation: 0, hole: false };
+}
+
+/** Crée des régions, en retirant au besoin les champs refusés par cette version (élévation, niveaux). */
+async function createRegions(scene, datas) {
+  const strip = [(d) => d, ({ elevation, ...d }) => d, ({ elevation, levels, ...d }) => d];
+  for (const f of strip) {
+    try {
+      return await scene.createEmbeddedDocuments('Region', datas.map(f));
+    } catch (e) {
+      console.warn(`${MODULE_ID} | régions`, e);
+    }
   }
+  return null;
+}
+
+/** Comportement « Téléporter le jeton » vers une autre région (v13 : destination ; v14 : destinations). */
+async function addTeleport(region, target, gen) {
+  const one = { destination: target.uuid, choice: false };
+  const many = { destinations: [target.uuid], choice: false };
+  for (const system of gen >= 14 ? [many, one] : [one, many]) {
+    try {
+      await region.createEmbeddedDocuments('RegionBehavior', [{ name: t('Teleport'), type: 'teleportToken', system }]);
+      return true;
+    } catch (e) {
+      console.warn(`${MODULE_ID} | téléportation`, e);
+    }
+  }
+  return false;
+}
+
+/** Foundry v11 (pas de régions) : simples repères cachés pour le MJ. */
+async function addLinkMarkers(pack, sceneOf, links) {
+  const names = new Map(pack.levels.map((l) => [l.id, l.name]));
+  const marker = (zone, label) => ({
+    x: zone.x,
+    y: zone.y,
+    shape: { type: 'r', width: Math.max(zone.width, 100), height: Math.max(zone.height, 40) },
+    text: label,
+    fontSize: 22,
+    fontFamily: 'Signika',
+    textColor: '#ffffff',
+    fillType: 1,
+    fillColor: LINK_COLOR,
+    fillAlpha: 0.3,
+    strokeColor: LINK_COLOR,
+    strokeWidth: 3,
+    strokeAlpha: 1,
+    hidden: true,
+  });
+  let n = 0;
+  for (const l of links) {
+    for (const [from, to] of [
+      [l.a, l.b],
+      [l.b, l.a],
+    ]) {
+      const scene = sceneOf(from.level);
+      if (!scene) continue;
+      const label = `${l.name} → ${from.level === to.level ? '' : names.get(to.level) ?? ''}`.trim();
+      try {
+        await scene.createEmbeddedDocuments('Drawing', [marker(from, label)]);
+        n++;
+      } catch (e) {
+        console.warn(`${MODULE_ID} | repères`, e);
+      }
+    }
+  }
+  if (links.length) ui.notifications.info(t('LinksV11'));
+  return n ? links.length : 0;
+}
+
+/**
+ * Relie escaliers et passages. `sceneOf(levelId)` : scène qui porte ce niveau.
+ * `native` (V14) : niveaux natifs { id, bottom, top } par niveau de la carte.
+ *  - escalier entre deux niveaux natifs : une zone « Changer de niveau » ;
+ *  - sinon : une zone à chaque bout, avec « Téléporter le jeton » vers l'autre (aller seul si sens unique).
+ */
+async function addLinks(pack, sceneOf, gen, native) {
+  const links = Array.isArray(pack.links) ? pack.links : legacyLinks(pack);
+  if (!links.length) return 0;
+  if (gen < 12) return addLinkMarkers(pack, sceneOf, links);
+  const extra = (level) => {
+    const lv = native?.get(level);
+    return lv ? { levels: [lv.id], elevation: { bottom: lv.bottom, top: lv.top } } : {};
+  };
+  let ok = 0;
+  let failed = 0;
+  for (const l of links) {
+    const sa = sceneOf(l.a.level),
+      sb = sceneOf(l.b.level);
+    if (!sa || !sb) continue;
+    const la = native?.get(l.a.level),
+      lb = native?.get(l.b.level);
+    if (l.kind === 'stairs' && la && lb && la.id !== lb.id) {
+      const lo = la.bottom <= lb.bottom ? la : lb,
+        hi = lo === la ? lb : la;
+      const x0 = Math.min(l.a.x, l.b.x),
+        y0 = Math.min(l.a.y, l.b.y);
+      const zone = { x: x0, y: y0, width: Math.max(l.a.x + l.a.width, l.b.x + l.b.width) - x0, height: Math.max(l.a.y + l.a.height, l.b.y + l.b.height) - y0 };
+      const res = await createRegions(sa, [
+        {
+          name: l.name || t('StairsRegion'),
+          color: LINK_COLOR,
+          shapes: [rect(zone)],
+          levels: [la.id, lb.id],
+          elevation: { bottom: lo.bottom, top: hi.top },
+          behaviors: [{ name: t('ChangeLevel'), type: 'changeLevel', system: {} }],
+        },
+      ]);
+      if (res) {
+        ok++;
+        continue;
+      }
+      // pas de « Changer de niveau » : on se rabat sur une téléportation
+    }
+    const [ra] = (await createRegions(sa, [{ name: l.name, color: LINK_COLOR, shapes: [rect(l.a)], ...extra(l.a.level) }])) ?? [];
+    const [rb] = (await createRegions(sb, [{ name: l.name, color: LINK_COLOR, shapes: [rect(l.b)], ...extra(l.b.level) }])) ?? [];
+    if (!ra || !rb) {
+      failed++;
+      continue;
+    }
+    const done = (await addTeleport(ra, rb, gen)) && (l.oneWay || (await addTeleport(rb, ra, gen)));
+    if (done) ok++;
+    else failed++;
+  }
+  if (failed) ui.notifications.warn(t('LinksFailed', { count: failed }));
+  return ok;
 }
 
 // ---------- Import ----------
@@ -312,7 +439,7 @@ async function importPack(pack) {
   }
   const count = (k) => pack.levels.reduce((n, l) => n + (l[k]?.length ?? 0), 0);
   ui.notifications.info(
-    t('Done', { name: pack.name, levels: pack.levels.length, walls: count('walls'), lights: count('lights'), tiles: count('tiles'), roofs: res.roofs }),
+    t('Done', { name: pack.name, levels: pack.levels.length, walls: count('walls'), lights: count('lights'), tiles: count('tiles'), roofs: res.roofs, links: res.links ?? 0 }),
   );
   await res.scene?.view();
   return res.scene;
