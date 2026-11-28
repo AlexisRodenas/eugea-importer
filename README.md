@@ -4,10 +4,10 @@ Module **Foundry VTT** (v11 à v14) qui importe en un clic les cartes créées a
 
 Tout est posé à l'import, rien à régler à la main :
 
-- l'image de fond de chaque niveau, la grille et l'échelle ;
+- l'image de fond de chaque niveau, la grille et l'échelle, la lumière (jour, crépuscule ou nuit) ;
 - les **murs**, les **portes** (normales, verrouillées, secrètes), les **fenêtres**, les herses et les **remparts** (murailles, palissades, portes fortifiées) ;
 - les **lumières** (torches, braseros, cristaux…) avec leur couleur et leur animation ;
-- les **objets séparés** en tuiles (coffres, tonneaux, caisses, vos propres images…), déplaçables ou masquables ;
+- chaque **objet en tuile** (meubles, coffres, tonneaux, vos propres images…), déplaçable ou masquable, dans le bon ordre d'empilement ; les **arbres** en deux tuiles, le tronc au sol et le feuillage au-dessus des jetons ;
 - les **toits** en tuiles au-dessus des jetons : ils s'effacent quand un jeton entre dans le bâtiment ou passe sous un arbre ;
 - les numéros et notes **MJ** en dessins cachés, les pièges en tuiles cachées ;
 - les **étages** : sur Foundry **V14**, une seule scène avec des niveaux natifs, et les escaliers reliés par des zones « Changer de niveau ». Sur V11 à V13, une scène par étage, regroupées dans un dossier et accessibles depuis la barre de navigation ;
@@ -44,7 +44,9 @@ Depuis une macro : `game.modules.get('eugea-importer').api.pick()`.
 | v12, v13 | une scène par étage | tuiles au premier plan qui s'effacent, lumière et météo restreintes | zones de téléportation, d'une scène à l'autre |
 | v14 | niveaux natifs | tuiles qui s'effacent, dans le niveau de leur étage | « Changer de niveau » pour les escaliers, téléportation pour les passages |
 
-Si une version de Foundry refuse un réglage, le module bascule sur une version plus simple et vous prévient (par exemple une scène par étage si les niveaux natifs échouent).
+Depuis la V14, la position d'une tuile désigne son centre : le module en tient compte. Si une version de Foundry refuse un réglage, le module bascule sur une version plus simple et vous prévient (par exemple une scène par étage si les niveaux natifs échouent).
+
+Les nouveautés de chaque version sont dans le [journal des modifications](CHANGELOG.md).
 
 ## Signaler un problème
 

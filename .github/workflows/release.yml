@@ -30,7 +30,7 @@ jobs:
             m.bugs = `${repo}/issues`;
             fs.writeFileSync("module.json", JSON.stringify(m, null, 2) + "\n");
           ' "$VERSION" "$REPO" "$GITHUB_REF_NAME"
-          zip -r module.zip module.json scripts styles lang README.md LICENSE
+          zip -r module.zip module.json scripts styles lang README.md CHANGELOG.md LICENSE
 
       - uses: softprops/action-gh-release@v2
         with:

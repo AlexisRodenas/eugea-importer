@@ -64,6 +64,15 @@ async function uploadImages(pack) {
   await ensureDir(FP, source, dir);
   const paths = {};
   for (const [key, img] of Object.entries(pack.images)) {
+    // image déjà présente dans les données de Foundry (dossier d'images connecté dans Eugéa)
+    if (img.foundry && !img.data) {
+      try {
+        paths[key] = encodeURI(decodeURI(img.foundry));
+      } catch {
+        paths[key] = img.foundry;
+      }
+      continue;
+    }
     const file = base64ToFile(img.data, img.name, img.mime || 'image/webp');
     const res = await FP.upload(source, dir, file, {}, { notify: false });
     paths[key] = res?.path ?? `${dir}/${img.name}`;
@@ -86,6 +95,15 @@ function baseScene(pack, gen) {
   }
   // élévation des toits : utile en v12–v13 (tuiles « au premier plan ») ; les niveaux V14 ont la leur
   if (gen < 12 || gen >= 14) delete data.foregroundElevation;
+  // jour : lumière globale, pas d'obscurité ; nuit : obscurité, seules les lumières éclairent
+  const dark = pack.scene?.environment?.darknessLevel ?? pack.scene?.darkness ?? 0;
+  const day = pack.scene?.flags?.eugea?.ambiance === 'day' || dark <= 0.05;
+  if (gen >= 12) {
+    data.environment = foundry.utils.mergeObject(data.environment ?? {}, { darknessLevel: dark, globalLight: { enabled: day } });
+  } else {
+    data.darkness = dark;
+    data.globalLight = day;
+  }
   return data;
 }
 
@@ -94,19 +112,40 @@ function roofHeight(pack) {
   return pack.scene?.foregroundElevation ?? 2.7;
 }
 
+/**
+ * Tuile au format de la version : le paquet donne le coin haut-gauche de la tuile non pivotée.
+ * Depuis la V14, `x, y` désignent le point d'ancrage de la texture (par défaut son centre).
+ * Ordre d'empilement : `sort` (v12+) ou `z` (v11).
+ */
+function tileData(tile, paths, gen) {
+  const { image, roof, sort, ...t } = tile;
+  const data = { ...t, texture: { src: paths[image] } };
+  if (gen >= 14) {
+    data.x = Math.round(t.x + t.width / 2);
+    data.y = Math.round(t.y + t.height / 2);
+    data.texture.anchorX = 0.5;
+    data.texture.anchorY = 0.5;
+  }
+  if (sort !== undefined) {
+    if (gen >= 12) data.sort = sort;
+    else data.z = sort;
+  }
+  return { data, roof };
+}
+
 /** Sépare les tuiles ordinaires et les toits (créés à part, voir addRoofs). */
-function splitTiles(level, paths) {
+function splitTiles(level, paths, gen) {
   const tiles = [];
   const roofs = [];
-  for (const { image, roof, ...tile } of level.tiles ?? []) {
-    const data = { ...tile, texture: { src: paths[image] } };
+  for (const tile of level.tiles ?? []) {
+    const { data, roof } = tileData(tile, paths, gen);
     (roof ? roofs : tiles).push(data);
   }
   return { tiles, roofs };
 }
 
-function placeables(level, paths, extra = {}) {
-  const { tiles, roofs } = splitTiles(level, paths);
+function placeables(level, paths, gen, extra = {}) {
+  const { tiles, roofs } = splitTiles(level, paths, gen);
   return {
     walls: (level.walls ?? []).map((w) => ({ ...w, ...extra.walls })),
     lights: (level.lights ?? []).map((l) => ({ ...l, ...extra.lights })),
@@ -132,16 +171,16 @@ function roofVariants(gen, elevation) {
   const { fade, roof } = occlusionModes();
   if (gen < 12)
     return [
-      { overhead: true, roof: true, occlusion: { mode: roof, alpha: 0 }, z: 500 },
-      { overhead: true, occlusion: { mode: fade, alpha: 0 }, z: 500 },
-      { overhead: true, z: 500 },
+      { overhead: true, roof: true, occlusion: { mode: roof, alpha: 0 } },
+      { overhead: true, occlusion: { mode: fade, alpha: 0 } },
+      { overhead: true },
     ];
   const restrictions = { light: true, weather: true };
   return [
-    { elevation, sort: 500, occlusion: { modes: [fade], alpha: 0 }, restrictions },
-    { elevation, sort: 500, occlusion: { modes: fade, alpha: 0 }, restrictions },
-    { elevation, sort: 500, occlusion: { mode: fade, alpha: 0 }, restrictions },
-    { elevation, sort: 500 },
+    { elevation, occlusion: { modes: [fade], alpha: 0 }, restrictions },
+    { elevation, occlusion: { modes: fade, alpha: 0 }, restrictions },
+    { elevation, occlusion: { mode: fade, alpha: 0 }, restrictions },
+    { elevation },
   ];
 }
 
@@ -178,7 +217,7 @@ async function thumbnail(scene) {
 async function createSingle(pack, base, paths, gen) {
   const level = pack.levels[0];
   const SceneCls = CONFIG.Scene.documentClass;
-  const { roofs, ...p } = placeables(level, paths);
+  const { roofs, ...p } = placeables(level, paths, gen);
   const scene = await SceneCls.create({ ...base, name: pack.name, background: { src: paths[level.image] }, ...p });
   const h = roofHeight(pack);
   const n = await addRoofs(scene, roofs.map((data) => ({ data, elevation: h })), gen);
@@ -198,7 +237,7 @@ async function createPerLevel(pack, base, paths, gen) {
   const scenes = new Map();
   for (let k = 0; k < levels.length; k++) {
     const level = levels[k];
-    const { roofs, ...p } = placeables(level, paths);
+    const { roofs, ...p } = placeables(level, paths, gen);
     const scene = await SceneCls.create({
       ...base,
       name: `${pack.name} — ${level.name}`,
@@ -227,19 +266,21 @@ async function createNative(pack, base, paths, gen) {
   const ids = levels.map(() => foundry.utils.randomID());
   const h = roofHeight(pack);
   const data = { ...base, name: pack.name, walls: [], lights: [], drawings: [], tiles: [] };
-  data.levels = levels.map((l, k) => ({
-    _id: ids[k],
-    name: l.name,
-    sort: k,
-    elevation: { bottom: l.bottom, top: l.top },
-    background: { src: paths[l.image] },
-  }));
+  // un étage montre les niveaux du dessous jusqu'au rez-de-chaussée (rues, cours) ; son image
+  // est alors transparente hors des bâtiments
+  data.levels = levels.map((l, k) => {
+    const below = l.z > 0 ? levels.filter((o) => o.z >= 0 && o.z < l.z).map((o) => ids[levels.indexOf(o)]) : [];
+    const src = below.length && l.imageOver ? paths[l.imageOver] : paths[l.image];
+    const lv = { _id: ids[k], name: l.name, sort: k, elevation: { bottom: l.bottom, top: l.top }, background: { src } };
+    if (below.length && l.imageOver) lv.visibility = { levels: below };
+    return lv;
+  });
   const ground = levels.find((l) => l.z === 0) ?? levels[0];
   data.initialLevel = ids[levels.indexOf(ground)];
   const roofs = [];
   levels.forEach((l, k) => {
     const lv = [ids[k]];
-    const p = placeables(l, paths, {
+    const p = placeables(l, paths, gen, {
       walls: { levels: lv },
       lights: { levels: lv, elevation: l.bottom },
       drawings: { levels: lv, elevation: l.bottom },
